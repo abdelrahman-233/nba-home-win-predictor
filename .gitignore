@@ -1,0 +1,64 @@
+# Whitelist: ignore everything, then allow only the files meant for the repo.
+# This keeps the 5 GB raw data, secrets (.env), virtual environments, zips,
+# databases and personal notes out, even after `git add .`.
+
+/*
+!/.gitignore
+!/README.md
+
+# ---- Phase II: data preparation (report + scripts) ----
+!/Phase II/
+/Phase II/*
+!/Phase II/Phase II/
+/Phase II/Phase II/*
+!/Phase II/Phase II/ACM_Phase_II.pdf
+!/Phase II/Phase II/PP_py/
+
+# ---- Phase III: model comparison ----
+!/Phase III/
+/Phase III/*
+!/Phase III/src/
+!/Phase III/report/
+!/Phase III/figures/
+!/Phase III/results/
+/Phase III/results/*.log
+/Phase III/results/models/
+/Phase III/results/predictions/
+
+# ---- Phase IV: system design ----
+!/Phase IV/
+/Phase IV/*
+!/Phase IV/src/
+!/Phase IV/report/
+!/Phase IV/results/
+
+# ---- Phase V: the application ----
+!/Phase V/
+/Phase V/*
+!/Phase V/server/
+!/Phase V/client/
+!/Phase V/tests/
+!/Phase V/report/
+!/Phase V/Dockerfile
+!/Phase V/docker-compose.yml
+!/Phase V/requirements.txt
+!/Phase V/requirements-dev.txt
+!/Phase V/README.md
+!/Phase V/.env.example
+!/Phase V/data/
+/Phase V/data/*
+!/Phase V/data/seed/
+
+# ---- never, anywhere ----
+.env
+.DS_Store
+__pycache__/
+*.pyc
+.pytest_cache/
+*.aux
+*.bbl
+*.blg
+*.out
+*.synctex.gz
+*.fdb_latexmk
+*.fls

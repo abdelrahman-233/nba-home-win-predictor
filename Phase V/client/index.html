@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NBA Home-Win Predictor</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/">🏀 Home-Win Predictor</a>
+    <nav>
+      <a href="#/" data-nav="games">Games</a>
+      <a href="#/how" data-nav="how">How it works</a>
+      <a href="#/admin" data-nav="admin">Admin</a>
+    </nav>
+    <span id="freshness" class="pill muted">…</span>
+  </header>
+  <main id="view" aria-live="polite"></main>
+  <footer class="foot">
+    Predictions come from a logistic regression on pre-game Elo, form and rest. They are estimates, not betting advice.
+  </footer>
+  <script src="/static/app.js"></script>
+</body>
+</html>

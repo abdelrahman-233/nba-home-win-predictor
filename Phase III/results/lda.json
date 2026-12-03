@@ -1,0 +1,68 @@
+{
+  "model": "Linear Discriminant Analysis",
+  "slug": "lda",
+  "notes": "shrinkage blends the empirical covariance with a scaled identity; 'auto' uses the Ledoit-Wolf estimate.",
+  "search": "grid",
+  "n_candidates": 16,
+  "param_grid": {
+    "model__shrinkage": [
+      "None",
+      "auto",
+      "0.01",
+      "0.05",
+      "0.1",
+      "0.3",
+      "0.5",
+      "0.8"
+    ],
+    "prep__teams": [
+      "passthrough",
+      "drop"
+    ]
+  },
+  "best_params": {
+    "model__shrinkage": "0.3",
+    "prep__teams": "passthrough"
+  },
+  "uses_team_onehot": true,
+  "cv_roc_auc_mean": 0.7116756216212883,
+  "cv_roc_auc_std": 0.016781680294647258,
+  "cv_roc_auc_folds": [
+    0.7109017373303177,
+    0.7226247898348998,
+    0.7299758489410422,
+    0.6808952680197184,
+    0.7139804639804639
+  ],
+  "cv_train_roc_auc_mean": 0.7326031254572682,
+  "train": {
+    "accuracy": 0.6676973620639676,
+    "precision": 0.6993101379724055,
+    "recall": 0.7648023618172872,
+    "f1": 0.7305914610262436,
+    "roc_auc": 0.7207987565712113,
+    "log_loss": 0.6076024132847508,
+    "brier": 0.20943861711647588
+  },
+  "val": {
+    "accuracy": 0.6315561335067187,
+    "precision": 0.64513839602555,
+    "recall": 0.7220015885623511,
+    "f1": 0.6814092953523239,
+    "roc_auc": 0.6875162948905287,
+    "log_loss": 0.6482242993048335,
+    "brier": 0.2265295199541735
+  },
+  "test": {
+    "accuracy": 0.6389205625237552,
+    "precision": 0.6597014925373135,
+    "recall": 0.7441077441077442,
+    "f1": 0.6993670886075949,
+    "roc_auc": 0.6728800512395625,
+    "log_loss": 0.6538467694616754,
+    "brier": 0.22812033057243544
+  },
+  "tune_seconds": 10.533702850341797,
+  "fit_seconds": 0.03981184959411621,
+  "predict_seconds": 0.006758928298950195
+}

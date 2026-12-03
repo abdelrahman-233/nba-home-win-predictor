@@ -1,0 +1,69 @@
+{
+  "model": "RBF SVM",
+  "slug": "svm_rbf",
+  "notes": "gamma sets the kernel width ('scale' = 1 / (n_features * X.var())); C trades margin width against training errors.",
+  "search": "grid",
+  "n_candidates": 18,
+  "param_grid": {
+    "model__C": [
+      "0.1",
+      "1.0",
+      "10.0"
+    ],
+    "model__gamma": [
+      "scale",
+      "0.001",
+      "0.003"
+    ],
+    "prep__teams": [
+      "passthrough",
+      "drop"
+    ]
+  },
+  "best_params": {
+    "model__C": "1.0",
+    "model__gamma": "0.001",
+    "prep__teams": "passthrough"
+  },
+  "uses_team_onehot": true,
+  "cv_roc_auc_mean": 0.7105733119448443,
+  "cv_roc_auc_std": 0.01583380427873643,
+  "cv_roc_auc_folds": [
+    0.7075223223273256,
+    0.7233345277142307,
+    0.7249479743038301,
+    0.6814323622152152,
+    0.7156293731636197
+  ],
+  "cv_train_roc_auc_mean": 0.7317930125775296,
+  "train": {
+    "accuracy": 0.6675041066769736,
+    "precision": 0.6797996209044137,
+    "recall": 0.8235197638182713,
+    "f1": 0.7447897352221315,
+    "roc_auc": 0.7190547268824743,
+    "log_loss": 0.6042290005797447,
+    "brier": 0.20835315875310617
+  },
+  "val": {
+    "accuracy": 0.6337234503684439,
+    "precision": 0.638,
+    "recall": 0.7601270849880858,
+    "f1": 0.6937296121783255,
+    "roc_auc": 0.6849401863832316,
+    "log_loss": 0.638628027550154,
+    "brier": 0.22381847647171899
+  },
+  "test": {
+    "accuracy": 0.6351197263397947,
+    "precision": 0.642122360584732,
+    "recall": 0.7986531986531986,
+    "f1": 0.7118847539015606,
+    "roc_auc": 0.6696787537974275,
+    "log_loss": 0.641688782141362,
+    "brier": 0.22494395811256654
+  },
+  "tune_seconds": 172.27644896507263,
+  "fit_seconds": 7.867991209030151,
+  "predict_seconds": 3.4059510231018066
+}

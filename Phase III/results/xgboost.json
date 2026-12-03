@@ -1,0 +1,100 @@
+{
+  "model": "Gradient Boosting (XGBoost)",
+  "slug": "xgboost",
+  "notes": "40 random configurations; subsample/colsample add stochasticity, reg_lambda is L2 on leaf weights.",
+  "search": "randomized",
+  "n_candidates": 40,
+  "param_grid": {
+    "model__n_estimators": [
+      "200",
+      "400",
+      "800"
+    ],
+    "model__max_depth": [
+      "2",
+      "3",
+      "4",
+      "6"
+    ],
+    "model__learning_rate": [
+      "0.01",
+      "0.03",
+      "0.1"
+    ],
+    "model__subsample": [
+      "0.7",
+      "0.85",
+      "1.0"
+    ],
+    "model__colsample_bytree": [
+      "0.5",
+      "0.7",
+      "1.0"
+    ],
+    "model__min_child_weight": [
+      "1",
+      "5",
+      "20"
+    ],
+    "model__reg_lambda": [
+      "1",
+      "5",
+      "10"
+    ],
+    "prep__teams": [
+      "passthrough",
+      "drop"
+    ]
+  },
+  "best_params": {
+    "prep__teams": "passthrough",
+    "model__subsample": "0.85",
+    "model__reg_lambda": "10",
+    "model__n_estimators": "200",
+    "model__min_child_weight": "20",
+    "model__max_depth": "2",
+    "model__learning_rate": "0.03",
+    "model__colsample_bytree": "1.0"
+  },
+  "uses_team_onehot": true,
+  "cv_roc_auc_mean": 0.7094494649935793,
+  "cv_roc_auc_std": 0.016384250403505767,
+  "cv_roc_auc_folds": [
+    0.7023865556485797,
+    0.7268528982111849,
+    0.7230715692620355,
+    0.6813935026868589,
+    0.7135427991592376
+  ],
+  "cv_train_roc_auc_mean": 0.7535605407027197,
+  "train": {
+    "accuracy": 0.6802589622185718,
+    "precision": 0.6886843530048727,
+    "recall": 0.8345087748072822,
+    "f1": 0.7546162402669633,
+    "roc_auc": 0.7304070050644095,
+    "log_loss": 0.593485951423645,
+    "brier": 0.20399945974349976
+  },
+  "val": {
+    "accuracy": 0.6324230602514087,
+    "precision": 0.6229802513464991,
+    "recall": 0.8268467037331215,
+    "f1": 0.710580204778157,
+    "roc_auc": 0.6856166138156419,
+    "log_loss": 0.6396642327308655,
+    "brier": 0.22444656491279602
+  },
+  "test": {
+    "accuracy": 0.6423413150893197,
+    "precision": 0.6481481481481481,
+    "recall": 0.8013468013468014,
+    "f1": 0.7166516109605541,
+    "roc_auc": 0.6707728829892878,
+    "log_loss": 0.6409710049629211,
+    "brier": 0.22458204627037048
+  },
+  "tune_seconds": 104.98114895820618,
+  "fit_seconds": 0.572929859161377,
+  "predict_seconds": 0.007965803146362305
+}

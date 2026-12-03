@@ -1,0 +1,754 @@
+\documentclass[sigconf,nonacm]{acmart}
+
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{siunitx}
+\sisetup{detect-all}
+
+\graphicspath{{../figures/}}
+\setlength{\emergencystretch}{1.5em}
+
+\begin{document}
+
+\title{NBA Game Outcome Prediction: A Comparative Analysis of Supervised Classifiers on Leakage-Free Pre-Game Features}
+\subtitle{ML Phase III}
+
+\author{Abdelrahman Eid}
+\affiliation{%
+  \institution{NBA Game Outcome Prediction}
+  \country{}}
+
+\begin{abstract}
+We compare ten supervised classifiers covered in the course on the task of
+predicting whether the home team wins an NBA game: logistic regression,
+Gaussian naive Bayes, linear discriminant analysis, $k$-nearest neighbours,
+linear and RBF support vector machines, a decision tree, a random forest,
+AdaBoost and gradient boosting (XGBoost). Before modelling we audited the
+Phase~II dataset and found that its features were computed from the final box
+score of the game being predicted, so we rebuilt the feature set from
+information available before tip-off only: an upgraded margin-of-victory Elo
+rating, exponentially weighted rolling form, win/loss streaks, rest and
+schedule load, season-to-date records and one-hot team indicators. Every
+model is tuned with the same 5-fold expanding-window cross-validation on
+2010--2019, validated on 2019--2021 and tested once on 2021--2023. All models
+land in a narrow band: logistic regression is best (test accuracy 64.2\%,
+ROC-AUC 0.675), followed by LDA and a linear SVM, and the three are
+statistically indistinguishable from each other. We show that the remaining
+variability is driven by sampling noise and by changes in the game itself
+(the collapse of home advantage in the 2020--21 season) rather than by the
+choice of algorithm, that a win/loss streak carries no information beyond
+team strength, and we select L1-regularised logistic regression as the final
+model.
+\end{abstract}
+
+\keywords{sports analytics, NBA, classification, model comparison, Elo rating, data leakage, logistic regression}
+
+\maketitle
+
+%% ---------------------------------------------------------------------------
+\section{Introduction}
+
+Phase~II of this project produced a cleaned, feature-engineered dataset of
+NBA games for predicting the binary target \texttt{home\_team\_win}. Phase~III
+asks for a comparative analysis of the supervised models covered in class on
+that dataset, a discussion of each model's fit, a detailed comparison of the
+top three, and a justified final choice.
+
+While preparing the experiments we found that the Phase~II features cannot
+be used for prediction. They are statistics from the game whose outcome is
+the label: the strongest feature, \texttt{diff\_pts}, is the final points
+difference, whose sign \emph{is} the result (Phase~II reports a correlation
+of 0.842 with the target and an $F$-score of 64,398). A classifier trained on
+these features learns to read the scoreboard, not to forecast. The first
+contribution of this phase is therefore a corrected, leakage-free dataset
+(Section~\ref{sec:data}); all results in this report are on that dataset.
+
+Our contributions are:
+\begin{itemize}
+  \item a pre-game feature set of 130 features for 15,287 games, verified
+        leakage-free by a perturbation test;
+  \item a single tuning and evaluation protocol shared by ten classifiers
+        and two reference baselines, so that differences are attributable to
+        the models alone;
+  \item a statistical comparison of the top three models (bootstrap
+        confidence intervals, McNemar and paired-bootstrap tests) and an
+        analysis of where their variability comes from;
+  \item an ablation that tests the hypothesis that win/loss streaks deserve
+        extra weight, and a justified final model choice.
+\end{itemize}
+
+%% ---------------------------------------------------------------------------
+\section{Data}
+\label{sec:data}
+
+\subsection{Source and scope}
+The raw data is the \texttt{game.csv} table of the Kaggle NBA Database
+\cite{walsh2023basketball}: 65,698 games from 1946 to June 2023, one row per
+game with both teams' box scores. Following Phase~II we model the 2010--11 to
+2022--23 seasons (regular season and playoffs; preseason and All-Star games
+are excluded), giving 15,287 games. Earlier seasons from 2005 are used only
+to warm up the rating and rolling-form features, so that the first modelled
+season does not start from empty histories.
+
+\subsection{Correcting the Phase~II leakage}
+Every feature is now computed from games strictly \emph{before} the game
+being predicted. Each team's game log is sorted by date and every rolling
+statistic is shifted by one game before aggregation. Ratings are updated
+only after a game is recorded. As a check, we take five random dates,
+scramble the results and box scores of every game played on that date,
+rebuild all features and confirm that the features of those games are
+unchanged; any feature that changed would be reading its own game. All
+checks pass. The largest absolute correlation between a single feature and
+the target is now 0.366 (Elo difference), which is realistic for a sport with
+a high upset rate, compared with 0.842 before.
+
+\subsection{Pre-game features}
+The rebuilt features fall into six groups. For each team-level quantity we
+include the home value, the away value and their difference.
+\begin{description}
+  \item[Elo rating.] A FiveThirtyEight-style Elo
+        \cite{elo1978rating,silver2015elo} with $K=20$, a home advantage of
+        100 rating points and a margin-of-victory multiplier
+        $\frac{(|m|+3)^{0.8}}{7.5 + 0.006\,\Delta}$ that damps the update
+        when a strong favourite wins big. Between seasons ratings regress 25\%
+        toward 1505.
+  \item[Rolling form.] Exponentially weighted moving averages with spans of
+        5, 10 and 20 games of win rate, margin, offensive, defensive and net
+        rating and the four factors (effective field-goal \%, turnover rate,
+        offensive-rebound rate, free-throw rate) \cite{oliver2004basketball};
+        wins in the last 5 and 10 games.
+  \item[Streak.] The signed current streak (+3 for three straight wins, $-2$
+        for two straight losses).
+  \item[Rest and schedule.] Days since the previous game (capped at 7),
+        a back-to-back flag and games played in the last seven days.
+  \item[Season to date.] Games played, average margin, and season and venue
+        win rates shrunk toward 0.500 by five pseudo-games, so early-season
+        values are not extreme.
+  \item[Context.] A playoff flag and one-hot indicators for the home and
+        away team (30 each).
+\end{description}
+Rolling and season features are highly redundant (for example the 5- and
+10-game win rates). We drop a feature when its absolute correlation with an
+already-kept feature reaches 0.85, computed on the training seasons only and
+preferring Elo, then difference, then single-side columns. Streak features
+are exempt so that the streak hypothesis can be tested explicitly. This
+leaves 69 continuous features, the playoff flag and 60 team indicators.
+
+\subsection{Chronological split}
+Splits are by season, so no model is ever evaluated on games that precede
+its training data:
+\textbf{train} 2010--11 to 2018--19 (10,349 games, home win rate 58.9\%),
+\textbf{validation} 2019--20 and 2020--21 (2,307 games, 54.6\%) and
+\textbf{test} 2021--22 and 2022--23 (2,631 games, 56.4\%).
+The drop in home win rate after 2019 is real and important: the 2019--20
+season finished in a neutral-site ``bubble'' and most of 2020--21 was played
+with few or no spectators. We return to it in Section~\ref{sec:variability}.
+
+%% ---------------------------------------------------------------------------
+\section{Experimental Protocol}
+\label{sec:protocol}
+
+All models share one harness (\texttt{common.py}) built on
+scikit-learn \cite{pedregosa2011sklearn}.
+
+\paragraph{Preprocessing.} Continuous features are standardised inside the
+pipeline, so the scaler is fit on each training fold only. Tree models
+receive unscaled features. Whether the 60 team indicators are used is treated
+as a hyperparameter (\emph{teams}: on/off), so each model decides for itself
+whether team identity adds information beyond the ratings.
+
+\paragraph{Tuning.} Hyperparameters are tuned on the training seasons with a
+5-fold expanding-window \texttt{TimeSeriesSplit}: each fold trains on all
+games before a cut-off and validates on the next block, so CV never looks
+into the future. The selection criterion is ROC-AUC, which measures how well
+a model ranks games by home-win probability independently of a threshold. Small grids
+are searched exhaustively; random forest and XGBoost use randomised search
+(30 and 40 configurations).
+
+\paragraph{Evaluation.} The tuned configuration is fit on the training
+seasons and scored on validation, then refit on training plus validation and
+scored \emph{once} on the test seasons. We report accuracy, F1 (home win as
+the positive class), ROC-AUC, log loss and Brier score. Log loss and Brier
+reward well-calibrated probabilities, which matter if the predictions are
+used as probabilities rather than picks.
+
+\paragraph{Calibration.} SVMs output margins, not probabilities, so their
+final fits are wrapped in sigmoid (Platt) calibration
+\cite{platt1999probabilistic} fit on three time-ordered folds.
+
+\paragraph{Baselines.} \emph{Always home} predicts a home win for every game.
+\emph{Elo favourite} needs no training: it converts the Elo difference plus
+home advantage into a probability, $p = 1/(1+10^{-(\Delta_{\text{Elo}}+100)/400})$.
+A trained model is only useful if it beats this formula.
+
+%% ---------------------------------------------------------------------------
+\section{Models: Setup and Individual Results}
+\label{sec:models}
+
+Table~\ref{tab:setup} lists the search space and the chosen configuration of
+every model, Table~\ref{tab:results} their validation and test performance
+and Figure~\ref{fig:allmodels} the test comparison. The \emph{gap} column
+is the difference between mean training and validation AUC across CV folds,
+a direct measure of overfitting.
+
+\begin{table*}[t]
+  \caption{Search space, chosen hyperparameters and cross-validation (CV) results on the training seasons. Grid = number of configurations tried (including the teams on/off choice). Gap = mean CV training AUC minus mean CV validation AUC.}
+  \label{tab:setup}
+  \small
+  \begin{tabular}{@{}llrllccc@{}}
+    \toprule
+    Model & Family & Grid & Search space & Chosen & Teams & CV AUC & Gap \\
+    \midrule
+    Logistic regression & linear & 32 & $C\in[10^{-3},10]$, L1/L2 & $C=0.03$, L1 & off & $0.712\pm0.017$ & 0.014 \\
+    Gaussian naive Bayes & probabilistic & 22 & var.\ smoothing $10^{-11}$--$10^{-1}$ & $0.1$ & on & $0.694\pm0.017$ & 0.014 \\
+    LDA & probabilistic & 16 & shrinkage none/LW/0.01--0.8 & $0.3$ & on & $0.712\pm0.017$ & 0.021 \\
+    $k$-NN & instance & 56 & $k$ 15--1600, uniform/distance, $L_1$/$L_2$ & $k=400$, distance, $L_1$ & on & $0.699\pm0.016$ & 0.301 \\
+    Linear SVM & kernel & 14 & $C\in[3\cdot10^{-4},1]$ & $C=0.001$ & off & $0.711\pm0.016$ & 0.020 \\
+    RBF SVM & kernel & 18 & $C\in\{0.1,1,10\}$, $\gamma\in\{$scale, 0.001, 0.003$\}$ & $C=1$, $\gamma=0.001$ & on & $0.711\pm0.016$ & 0.021 \\
+    Decision tree & tree & 160 & depth 2--$\infty$, min leaf 1--200, gini/entropy & depth 3, leaf 100, entropy & on & $0.701\pm0.016$ & 0.022 \\
+    Random forest & ensemble & 30 & 300/600 trees, depth 6--$\infty$, leaf 1--50, features & 300, depth 6, leaf 50, 0.4 & off & $0.709\pm0.016$ & 0.072 \\
+    AdaBoost & ensemble & 60 & stumps/depth 2, 100--600, lr 0.01--1 & stumps, 300, lr 0.05 & on & $0.709\pm0.018$ & 0.022 \\
+    XGBoost & ensemble & 40 & depth 2--6, lr, subsample, $\lambda$, \ldots & depth 2, 200, lr 0.03, $\lambda=10$ & on & $0.709\pm0.016$ & 0.045 \\
+    \bottomrule
+  \end{tabular}
+\end{table*}
+
+\begin{table*}[t]
+  \caption{Validation (model fit on 2010--2019) and test (model refit on 2010--2021) performance, sorted by test ROC-AUC. Best trained model per column in bold. Log loss and Brier: lower is better.}
+  \label{tab:results}
+  \small
+  \begin{tabular}{@{}lcccccccc@{}}
+    \toprule
+    & \multicolumn{3}{c}{Validation 2019--2021} & \multicolumn{5}{c}{Test 2021--2023} \\
+    \cmidrule(lr){2-4}\cmidrule(l){5-9}
+    Model & Acc. & AUC & Log loss & Acc. & F1 & AUC & Log loss & Brier \\
+    \midrule
+    Logistic regression & 0.630 & 0.687 & \textbf{0.637} & 0.642 & 0.712 & \textbf{0.675} & \textbf{0.639} & \textbf{0.224} \\
+    LDA & 0.632 & \textbf{0.688} & 0.648 & 0.639 & 0.699 & 0.673 & 0.654 & 0.228 \\
+    Linear SVM & \textbf{0.635} & 0.684 & \textbf{0.637} & 0.640 & 0.701 & 0.671 & 0.641 & 0.225 \\
+    XGBoost & 0.632 & 0.686 & 0.640 & 0.642 & 0.717 & 0.671 & 0.641 & 0.225 \\
+    AdaBoost & 0.622 & 0.687 & 0.642 & 0.639 & \textbf{0.725} & 0.671 & 0.644 & 0.226 \\
+    \emph{Elo favourite (baseline)} & \emph{0.625} & \emph{0.682} & \emph{0.652} & \emph{0.638} & \emph{0.730} & \emph{0.670} & \emph{0.652} & \emph{0.229} \\
+    RBF SVM & 0.634 & 0.685 & 0.639 & 0.635 & 0.712 & 0.670 & 0.642 & 0.225 \\
+    Random forest & 0.632 & 0.686 & 0.639 & \textbf{0.643} & 0.720 & 0.669 & 0.643 & 0.225 \\
+    Decision tree & 0.610 & 0.681 & 0.647 & 0.636 & 0.696 & 0.662 & 0.648 & 0.227 \\
+    $k$-NN & 0.625 & 0.681 & 0.642 & 0.630 & 0.711 & 0.661 & 0.646 & 0.227 \\
+    Gaussian naive Bayes & 0.626 & 0.673 & 2.360 & 0.615 & 0.652 & 0.650 & 2.400 & 0.346 \\
+    \emph{Always home (baseline)} & \emph{0.546} & \emph{0.500} & -- & \emph{0.564} & \emph{0.722} & \emph{0.500} & -- & \emph{0.435} \\
+    \bottomrule
+  \end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.85\textwidth]{all_models_test}
+  \caption{Test accuracy and ROC-AUC of all models (blue) and baselines (grey) on the 2021--22 and 2022--23 seasons, ordered by test AUC.}
+  \label{fig:allmodels}
+  \Description{Two horizontal bar charts. All ten trained models have test accuracy between 0.615 and 0.643 and AUC between 0.650 and 0.675; the Elo baseline is at 0.638 accuracy and 0.670 AUC, and always-home at 0.564 and 0.500.}
+\end{figure*}
+
+\subsection{Logistic regression}
+\emph{Setup.} Liblinear solver; we search the inverse regularisation
+strength $C$ and the penalty type.
+\emph{Result.} The strongest model by CV AUC (0.712), validation log loss
+and every test probability metric. CV chose a fairly strong L1 penalty
+($C=0.03$), which acts as built-in feature selection \cite{tibshirani1996lasso}:
+only 27 of 70 coefficients are non-zero, Elo difference dominates
+(+0.54 per standard deviation, more than four times the next feature) and the
+team indicators were switched off.
+\emph{Fit.} The CV train--validation gap is the smallest of all models
+(0.014): the model is high-bias/low-variance, which matches a problem whose
+signal is a roughly additive strength difference buried in noise.
+\emph{Pros:} well-calibrated probabilities, interpretable coefficients,
+deterministic, trains in 0.1~s. \emph{Cons:} cannot represent interactions
+or thresholds unless they are engineered by hand.
+
+\subsection{Gaussian naive Bayes}
+\emph{Setup.} We tune only the variance smoothing term.
+\emph{Result.} The weakest trained model (test AUC 0.650) and by far the
+worst calibrated (log loss 2.40, Brier 0.346, worse than a constant
+prediction of the base rate, which scores about 0.25).
+\emph{Fit.} The model assumes features are independent given the outcome.
+Our features are strongly correlated because Elo, rolling margin, net rating
+and season margin all measure team strength, so naive Bayes counts the same
+evidence many times and pushes probabilities to 0 or 1. Its ranking is still
+reasonable; its probabilities are not. The heavy smoothing chosen (0.1)
+is CV trying to soften this.
+\emph{Pros:} fastest to train, no iterative optimisation, works with very
+little data. \emph{Cons:} the independence assumption is badly violated here,
+giving overconfident probabilities.
+
+\subsection{Linear discriminant analysis}
+\emph{Setup.} Least-squares solver with covariance shrinkage
+\cite{ledoit2004wellconditioned}; we search the shrinkage intensity.
+\emph{Result.} Second by CV AUC (0.712) and best validation AUC (0.688);
+test AUC 0.673.
+\emph{Fit.} LDA models each class as a Gaussian with a shared covariance,
+which yields a linear decision boundary like logistic regression but
+estimated generatively. Unlike naive Bayes it models correlations between
+features, which is exactly what this feature set needs, and shrinkage of 0.3
+stabilises the 130-dimensional covariance estimate. Its probabilities are
+slightly less calibrated than logistic regression's (log loss 0.654 vs
+0.639) because the Gaussian assumption does not hold for bounded or binary
+features. \emph{Pros:} closed form, fast, handles correlated features.
+\emph{Cons:} sensitive to the normality assumption, which affects
+calibration.
+
+\subsection{$k$-nearest neighbours}
+\emph{Setup.} We search $k$ from 15 to 1,600, uniform or distance
+weighting, and Manhattan or Euclidean distance.
+\emph{Result.} Second-lowest test AUC (0.661).
+\emph{Fit.} CV selected a very large neighbourhood ($k=400$), which says
+that the outcome of a single game is so noisy that only averages over
+hundreds of similar games carry signal. Distance weighting makes every
+training game its own nearest neighbour, so the model memorises the
+training set perfectly (training accuracy 1.000, gap 0.301) while
+generalising worse than linear models. In 130 dimensions, many of them
+binary team indicators, distances are also not very informative.
+\emph{Pros:} no training, no assumptions about the shape of the boundary.
+\emph{Cons:} curse of dimensionality, slow predictions, memorises with
+distance weighting, needs careful scaling.
+
+\subsection{Linear SVM}
+\emph{Setup.} Hinge loss with an L2 penalty \cite{cortes1995support}; we
+search $C$. The final model is Platt-calibrated.
+\emph{Result.} Third by CV AUC (0.711), best validation accuracy (0.635),
+test AUC 0.671.
+\emph{Fit.} CV chose very strong regularisation ($C=0.001$) and no team
+indicators, the same choices as logistic regression. With a linear kernel
+the SVM differs from logistic regression only in its loss function, so it
+lands in the same place. \emph{Pros:} robust margin-based fit, fast.
+\emph{Cons:} no native probabilities (needs calibration), less interpretable
+than logistic regression, no gain from the hinge loss on this problem.
+
+\subsection{RBF SVM}
+\emph{Setup.} Gaussian kernel; we search $C$ and the kernel width $\gamma$.
+Platt-calibrated.
+\emph{Result.} Fourth by CV AUC (0.711) but slightly lower on test
+(0.670), level with the Elo baseline.
+\emph{Fit.} CV chose the widest kernel tried ($\gamma=0.001$). A wide RBF
+kernel is very smooth and behaves almost linearly, so the extra flexibility
+is mostly unused; what remains is extra variance. \emph{Pros:} can model
+non-linear boundaries, strong regularisation through $C$.
+\emph{Cons:} training scales quadratically with sample size (the slowest
+fit of any non-ensemble model), needs calibration, hard to interpret.
+
+\subsection{Decision tree}
+\emph{Setup.} We search depth, minimum leaf size and split criterion; no
+scaling.
+\emph{Result.} Test AUC 0.662.
+\emph{Fit.} CV chose a shallow tree (depth 3, at least 100 games per leaf),
+i.e.\ at most eight leaves. Deeper trees overfit badly; a shallow tree
+can only express a coarse step function of the Elo difference, so it loses
+the fine ranking that a linear score provides. \emph{Pros:} fully
+interpretable as a set of rules, no scaling, handles interactions.
+\emph{Cons:} high variance when deep, coarse when shallow, unstable to
+small changes in the data.
+
+\subsection{Random forest}
+\emph{Setup.} Randomised search over number of trees, depth, leaf size and
+feature subsampling.
+\emph{Result.} Highest test accuracy of all models (0.643) but only seventh
+by AUC (0.669).
+\emph{Fit.} Averaging 300 depth-6 trees reduces the variance of a single
+tree \cite{breiman2001random}, and the forest beats the decision tree on
+every metric. It still has the second-largest CV gap (0.072): its trees fit
+noise in the training seasons that does not transfer. \emph{Pros:} robust,
+little tuning, captures interactions, built-in feature subsampling.
+\emph{Cons:} slow to tune, less calibrated near the extremes, depends on
+the random seed (Section~\ref{sec:variability}).
+
+\subsection{AdaBoost}
+\emph{Setup.} Base learners are stumps or depth-2 trees; we search the
+number of rounds and learning rate.
+\emph{Result.} Test AUC 0.671, highest test F1 (0.725).
+\emph{Fit.} CV chose decision stumps with a small learning rate. A
+boosted sum of stumps is an additive model with one feature per term,
+i.e.\ a non-linear generalisation of logistic regression
+\cite{freund1997decision,hastie2009elements}; it performs almost exactly as
+well. Its high F1 comes from a high recall on home wins (0.844), meaning it
+predicts home wins more often. \emph{Pros:} strong off-the-shelf
+performance, low variance with stumps. \emph{Cons:} the slowest to tune
+(964~s), sensitive to noisy labels because it up-weights misclassified
+games, and upsets are exactly such games.
+
+\subsection{Gradient boosting (XGBoost)}
+\emph{Setup.} Randomised search over depth, learning rate, number of trees,
+row and column subsampling, minimum child weight and L2 leaf penalty
+\cite{chen2016xgboost}.
+\emph{Result.} Best tree-based model by CV and test AUC (0.671); test
+accuracy 0.642, tied with logistic regression.
+\emph{Fit.} CV chose the most conservative settings available: depth-2
+trees, low learning rate, 200 rounds, heavy L2 penalty and large minimum
+child weight. Every choice pushes the model toward a smooth, nearly additive
+function, i.e.\ toward the linear models. The CV gap (0.045) shows it still
+fits more noise than they do. \emph{Pros:} the most flexible model in the
+study, strong regularisation options, handles interactions and missing
+data. \emph{Cons:} many hyperparameters, slower to tune, less interpretable,
+small run-to-run variation from subsampling.
+
+\subsection{Summary of the individual results}
+Three observations hold across all models. First, every trained model lies
+within 2.5 AUC points of every other, and the nine best within 1.4 points.
+Second, the Elo baseline, which needs no training at all, lands in the middle
+of the ranking; the best model beats it by only 0.005 AUC. Third, models
+that are free to be complex were tuned to be simple: the largest $k$ in the
+grid, the widest RBF kernel, depth-3 single trees, stumps for AdaBoost and
+depth-2 trees for XGBoost. The data is telling us that the signal is
+low-dimensional and additive, and the noise is large.
+
+%% ---------------------------------------------------------------------------
+\section{Comparative Analysis of the Top Three Models}
+\label{sec:top3}
+
+The top three are chosen by CV AUC on the training seasons, before the test
+set is used: \textbf{logistic regression} (0.7123), \textbf{LDA} (0.7117)
+and the \textbf{linear SVM} (0.7111). The test set gives the same top three.
+Because all three are linear, we add the RBF SVM (fourth by CV AUC) as a
+non-linear reference and the Elo baseline as a no-training reference.
+
+\subsection{Are the differences significant?}
+Table~\ref{tab:significance} reports 95\% bootstrap confidence intervals
+(2,000 resamples of the test games) \cite{efron1993bootstrap} and two paired
+tests against logistic regression: an exact McNemar test on the games where
+the two models make different picks \cite{mcnemar1947}, and a paired
+bootstrap of the AUC difference.
+
+\begin{table}[t]
+  \caption{Test performance with 95\% bootstrap confidence intervals, and paired tests against logistic regression (LR). $n_{\text{LR}}$/$n_{\text{other}}$: games, among those where the two models disagree, that each one gets right.}
+  \label{tab:significance}
+  \small
+  \setlength{\tabcolsep}{2.5pt}
+  \begin{tabular}{@{}lccccc@{}}
+    \toprule
+    Model & Accuracy & AUC & $n_{\text{LR}}$/$n_{\text{oth.}}$ & McN.\ $p$ & $\Delta$AUC $p$ \\
+    \midrule
+    LR & .642 [.623, .660] & .675 [.654, .696] & -- & -- & -- \\
+    LDA & .639 [.620, .658] & .673 [.652, .694] & 65/57 & .53 & .13 \\
+    Linear SVM & .640 [.621, .658] & .671 [.650, .692] & 71/65 & .67 & .07 \\
+    RBF SVM & .635 [.616, .653] & .670 [.648, .691] & 69/51 & .12 & .02 \\
+    Elo & .638 [.620, .656] & .670 [.648, .689] & 147/136 & .55 & .04 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The top three are statistically tied. Their accuracy intervals overlap
+almost completely and are about $\pm1.8$ percentage points wide, while the
+accuracy gap between them is at most 0.3 points. On the games where logistic
+regression and LDA disagree, logistic regression is right 65 times and LDA 57
+times, a split that is entirely consistent with chance ($p=0.53$). The three
+make the \emph{same} pick on 93.3\% of test games.
+
+Logistic regression does rank games significantly better than the RBF SVM
+($p=0.016$) and the Elo baseline ($p=0.039$) by AUC, but the improvement
+does not translate into more correct picks (McNemar $p=0.12$ and $0.55$). In
+other words, logistic regression is better at saying \emph{how likely} a home
+win is, not at saying \emph{who} wins. Figures~\ref{fig:roc}
+and~\ref{fig:calibration} show the same picture: the ROC curves are nearly
+on top of each other, and all three top models are well calibrated, with
+logistic regression closest to the diagonal.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.8\columnwidth]{top3_roc}
+  \caption{Test ROC curves of the top three, the RBF SVM reference and the Elo baseline.}
+  \label{fig:roc}
+  \Description{ROC curves for five models that almost overlap, all well above the diagonal, with AUC between 0.670 and 0.675.}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.8\columnwidth]{top3_calibration}
+  \caption{Calibration (reliability) curves on the test seasons: predicted home-win probability against the observed home-win rate in each bin.}
+  \label{fig:calibration}
+  \Description{Reliability curves for the top models, which lie close to the diagonal.}
+\end{figure}
+
+\subsection{Why the top three behave alike}
+The three models are three ways of fitting the same hypothesis class: a
+linear score $w^\top x + b$ passed through a threshold. Logistic regression
+fits $w$ by maximising the likelihood, LDA by assuming Gaussian classes
+with shared covariance, and the linear SVM by maximising the margin. When
+the dominant feature is a single strength difference (Elo, $|r|=0.366$) and
+the rest add small corrections, all three estimators converge on nearly the
+same direction $w$. Their remaining differences are in how they treat the
+extremes: the SVM ignores well-classified games, LDA is affected by
+non-Gaussian features, and logistic regression weighs every game by its
+likelihood, which is why it is the best calibrated.
+
+To test whether combining models could exploit their disagreements, we
+averaged the predicted probabilities of several combinations. Averaging the
+top three gives test accuracy 0.642 and AUC 0.674; averaging logistic
+regression with XGBoost gives 0.642 and 0.674; averaging all seven best
+models gives 0.641 and 0.673. None improves on logistic regression alone.
+On the 139 games where logistic regression and XGBoost disagree, logistic
+regression is right 49.6\% of the time, a coin flip: there is no pattern in
+the disagreements for an ensemble or a mixture of experts to learn.
+
+\subsection{Sources of variability}
+\label{sec:variability}
+
+We decompose the variability of the top models into five sources and
+measure each.
+
+\paragraph{(1) Sampling noise in the test set.} With 2,631 test games the
+standard error of accuracy is about 0.9 points, giving the $\pm1.8$-point
+intervals in Table~\ref{tab:significance}. This alone is larger than any
+difference between the top nine models. It is the main reason the ranking
+of the top models is not stable.
+
+\paragraph{(2) Changes between seasons.} Figure~\ref{fig:season} breaks
+accuracy down by season. The models largely move together: all except the
+linear SVM are weakest in 2020--21 (61.7\% for logistic regression, 60.8\%
+for Elo) and all are at or within 0.1 points of their best in 2021--22
+(65.4\% for logistic regression). Logistic regression's season-to-season
+range (3.7 points) is nearly twice the largest gap between the top three in
+any single season (2.0 points, in 2020--21). The reason is the game itself.
+The home-win rate was 58.9\% in the
+training seasons, fell to about 54.6\% in 2019--22 (bubble games and
+restricted crowds) and recovered to 58.1\% in 2022--23. Models trained
+mostly on the pre-2019 era carry a larger home-advantage intercept than these
+seasons justify, so they over-predict home wins: test recall of home wins is
+0.78 against precision of 0.65 for logistic regression. Seasons in which
+home advantage changes are harder for every model, regardless of algorithm.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{top3_by_season}
+  \caption{Accuracy by season for the top three, the RBF SVM and the Elo baseline. The dashed line is the home-win rate of each season.}
+  \label{fig:season}
+  \Description{Line chart of accuracy per season from 2019-20 to 2022-23. All models dip in 2020-21 and peak in 2021-22. The home-win rate is flat near 0.545 until 2021-22 and rises to 0.58 in 2022-23.}
+\end{figure}
+
+\paragraph{(3) Changes within the training period.}
+Figure~\ref{fig:cvfolds} shows the AUC of every model on each CV fold.
+The folds differ much more than the models do: fold~4 (December 2016 to
+February 2018) is the weakest for every one of the ten models (AUC
+0.665--0.683), while folds~2 and~3 are the strongest. The home-win rate in fold~4
+(58.7\%) is normal, so this is not a home-advantage effect; that period
+simply had more games whose outcome disagreed with prior form. The fact that
+all models fail on the same fold confirms that the hard cases are hard
+because of the games, not because of a particular model's bias. It also
+explains why CV AUC (0.71) is higher than test AUC (0.675): CV folds
+come from the stable pre-2019 era, while the test seasons include a shift in
+home advantage.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{cv_fold_variability}
+  \caption{ROC-AUC of each model on each of the five expanding-window CV folds of the training seasons.}
+  \label{fig:cvfolds}
+  \Description{Per-fold AUC for all ten models. The lines move together; fold 4 is the lowest for every model.}
+\end{figure}
+
+\paragraph{(4) Amount of history.} Figure~\ref{fig:window} refits each
+model on only the most recent $N$ seasons before the test period. More
+history helps a little: logistic regression goes from 0.670 AUC with two
+seasons to 0.675 with eight, then plateaus. Older seasons still describe the
+same game well enough to help, but the gain is small because the main
+feature, Elo, already summarises a team's past.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{top3_training_window}
+  \caption{Test ROC-AUC when each model is trained on only the most recent $N$ seasons before 2021--22.}
+  \label{fig:window}
+  \Description{Test AUC increases slightly from 2 to 8 training seasons and then flattens for all models.}
+\end{figure}
+
+\paragraph{(5) Randomness of the algorithm.} Refitting with ten random
+seeds leaves LDA, the linear SVM and the RBF SVM unchanged and moves
+logistic regression by $\pm0.03$ accuracy points. The randomised ensembles
+vary more: random forest by $\pm0.19$ accuracy points and $\pm0.08$ AUC
+points, XGBoost by $\pm0.11$ and $\pm0.03$. Seed variance is therefore
+negligible for the top three and small but non-zero for the tree ensembles,
+whose single-seed test scores (for example random forest's top accuracy)
+should be read with this in mind.
+
+\paragraph{Playoffs.} The 171 test playoff games are a different regime:
+logistic regression's AUC falls to 0.617 (0.678 in the regular season).
+Playoff opponents are close in strength, so the Elo difference that drives
+the models is small and less decisive. The sample is too small to rank
+models on it.
+
+\paragraph{Summary.} In order of size, the variability of the top models
+comes from the era and season of the games, then from test-set sampling
+noise, then from the amount of training history, and only last from the
+model or its random seed.
+
+%% ---------------------------------------------------------------------------
+\section{Feature Analysis: Do Streaks Matter?}
+\label{sec:streak}
+
+A natural hypothesis for basketball is that a winning or losing streak is
+a strong determinant of the next game and should carry extra weight. We
+kept the streak features through the correlation filter specifically to
+test this. Table~\ref{tab:ablation} refits the tuned logistic regression and
+XGBoost with groups of features removed or isolated; $\Delta$ is the change
+in test AUC relative to the full feature set, tested with a paired
+bootstrap.
+
+\begin{table}[t]
+  \caption{Feature ablation. Test AUC and its change against the full feature set ($p$ from a paired bootstrap). W/L form = streaks, 5-game weighted win rate and wins in the last 10.}
+  \label{tab:ablation}
+  \small
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{@{}lcccc@{}}
+    \toprule
+    & \multicolumn{2}{c}{Logistic regression} & \multicolumn{2}{c}{XGBoost} \\
+    \cmidrule(lr){2-3}\cmidrule(l){4-5}
+    Features & AUC & $\Delta$ ($p$) & AUC & $\Delta$ ($p$) \\
+    \midrule
+    All & .6751 & -- & .6708 & -- \\
+    No streak & .6751 & +.0000 (.56) & .6707 & $-$.0001 (.61) \\
+    No W/L form & .6743 & $-$.0008 (.21) & .6708 & +.0000 (.90) \\
+    No rolling form & .6756 & +.0005 (.71) & .6726 & +.0018 (.24) \\
+    No Elo & .6693 & $-$.0059 (.06) & .6626 & $-$.0081 (.01) \\
+    Elo only & .6714 & $-$.0036 (.14) & .6696 & $-$.0012 (.68) \\
+    Elo + streak & .6714 & $-$.0037 (.13) & .6693 & $-$.0014 (.60) \\
+    Streak only & .5821 & $-$.0929 (.00) & .5781 & $-$.0929 (.00) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{table}[t]
+  \caption{Home-win rate by streak difference (home streak minus away streak) on the training seasons, against the rate predicted by Elo.}
+  \label{tab:streakprofile}
+  \small
+  \begin{tabular}{@{}lrccc@{}}
+    \toprule
+    Streak diff. & Games & Actual & Elo & Gap \\
+    \midrule
+    $\le -6$ & 1,029 & .416 & .432 & $-$.016 \\
+    $-5$ to $-3$ & 1,731 & .515 & .551 & $-$.036 \\
+    $-2$ to $-1$ & 1,768 & .577 & .595 & $-$.018 \\
+    0 & 1,358 & .578 & .629 & $-$.051 \\
+    1 to 2 & 1,773 & .642 & .660 & $-$.018 \\
+    3 to 5 & 1,790 & .654 & .698 & $-$.044 \\
+    $\ge 6$ & 900 & .737 & .791 & $-$.054 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The answer is that streaks predict wins but add nothing once team strength
+is known. On its own the streak is informative (AUC 0.58), and the raw
+home-win rate climbs from 41.6\% to 73.7\% across streak buckets
+(Table~\ref{tab:streakprofile}). But removing the streak changes the AUC of
+either model by at most 0.0001, and adding it to Elo changes nothing. A long
+winning streak is mostly a symptom of being a good team, and Elo already
+measures that. Logistic regression's L1 penalty reached the same conclusion
+by itself: it set two of the three streak coefficients to exactly zero and
+the third to $-0.003$.
+
+Table~\ref{tab:streakprofile} also shows that Elo over-predicts home wins
+by about 3.5 points in every bucket (its 100-point home advantage is slightly
+too large for this period). After removing that common offset, teams on long
+winning streaks do about two points \emph{worse} than Elo expects and teams
+on long losing streaks about two points better. The 5-game weighted win-rate
+coefficients in logistic regression are negative for the same reason: with
+strength held fixed, recent results regress to the mean. This echoes the
+``hot hand'' debate in basketball: Gilovich et al.\ \cite{gilovich1985hot}
+argued that perceived shooting streaks are explained by chance, and Miller
+and Sanjurjo \cite{miller2018surprised} later showed that their method
+understated a real but small player-level effect. Our result concerns
+team-level game outcomes and finds no streak effect beyond team strength.
+
+Of all feature groups, only removing Elo clearly hurts (both models lose
+0.006--0.008 AUC, $p=0.06$ and $0.01$). Rolling form, rest and
+season-to-date features as a group add at most a few thousandths of AUC
+beyond Elo. The team indicators tell the same story: logistic regression,
+the linear SVM and random forest all chose to drop them, and the models
+that kept them gained nothing measurable, because team identity is already
+encoded in the ratings.
+
+%% ---------------------------------------------------------------------------
+\section{Model Choice}
+\label{sec:choice}
+
+We select \textbf{L1-regularised logistic regression} ($C=0.03$, no team
+indicators) as the final model. Because the top three are statistically tied
+on accuracy, the decision rests on the other criteria the assignment
+asks for:
+
+\begin{description}
+  \item[Performance.] It is first on CV AUC, test AUC, log loss and Brier
+        score, and tied first on test accuracy. It also beats both the RBF
+        SVM and the Elo baseline significantly on AUC.
+  \item[Probabilities.] Its probabilities are the best calibrated
+        (Figure~\ref{fig:calibration}), which matters for any use of the
+        prediction beyond a pick, such as ranking matchups or estimating
+        risk. The linear SVM needs a separate calibration step to produce
+        probabilities at all, and LDA's are less calibrated.
+  \item[Nature of the model.] Its assumption (the log-odds of a home win are
+        linear in the features) matches what the data shows: a dominant,
+        roughly additive strength difference. Every flexible model in the
+        study was tuned toward linearity and none outperformed it.
+  \item[Fit.] It has the smallest CV train--validation gap (0.014), so it
+        fits the least noise, and it is essentially deterministic across
+        seeds.
+  \item[Interpretability and cost.] Its 27 non-zero coefficients can be
+        read directly (Elo difference first, then 20-game offensive rating,
+        season margin and venue record), and it trains in a tenth of a
+        second, so it can be refit every day of the season.
+\end{description}
+
+LDA is an equally accurate alternative with a closed-form fit; we prefer
+logistic regression because it makes fewer distributional assumptions and
+calibrates better.
+
+%% ---------------------------------------------------------------------------
+\section{Limitations and Future Work}
+
+The main limitation is the information in the features, not the models. All
+of our features are derived from past results and box scores. They cannot see
+injuries, rest decisions, trades, lineup changes or travel distance, which
+are the main reasons a strong team loses on a given night. The 50/50 games
+are where the models fail: when logistic regression predicts a probability
+within 0.05 of 0.5, which happens in about 20\% of test games, it is right only
+50.1\% of the time, against 73.5\% when it is most confident. Adding
+player-availability data, travel distance or pre-game betting lines is the
+most promising direction. A second limitation is non-stationarity: a model
+that re-estimates home advantage season by season, or weights recent seasons
+more, should handle shifts like 2020--21 better than a single fit over a
+decade. Finally, the Elo parameters were taken from published practice rather
+than tuned; tuning the home advantage on the training seasons would remove
+the 3.5-point bias noted in Section~\ref{sec:streak}.
+
+%% ---------------------------------------------------------------------------
+\section{Conclusion}
+
+After correcting the Phase~II leakage, pre-game NBA outcome prediction
+becomes a hard, noisy problem: ten classifiers spanning linear, probabilistic,
+instance-based, kernel and ensemble families all reach between 61.5\% and
+64.3\% test accuracy, and the best beats a training-free Elo formula by only
+half a point of AUC. The top three (logistic regression, LDA and a linear
+SVM) are statistically indistinguishable; their variability is dominated by
+the seasons being predicted and by test-set noise, not by the algorithm. Win
+streaks and team identity add no information beyond team strength. We
+choose L1-regularised logistic regression for its best probability scores,
+calibration, stability and interpretability, and conclude that further
+gains will come from new information rather than from more complex models.
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{references}
+
+\appendix
+\section{Source Code}
+All code is in \texttt{Phase III/src/} and runs from the project virtual
+environment.
+\begin{description}
+  \item[\texttt{build\_features.py}] builds the leakage-free pre-game
+        dataset and the train/validation/test splits.
+  \item[\texttt{validate\_features.py}] perturbation leakage test,
+        integrity checks and baselines.
+  \item[\texttt{common.py}] shared tuning and evaluation harness.
+  \item[\texttt{model\_*.py}] one script per model (ten scripts).
+  \item[\texttt{run\_all.py}] runs every model and writes the comparison
+        table.
+  \item[\texttt{top3\_analysis.py}] significance tests, variability analysis
+        and figures.
+  \item[\texttt{streak\_ablation.py}] the feature ablation of
+        Section~\ref{sec:streak}.
+\end{description}
+
+\end{document}

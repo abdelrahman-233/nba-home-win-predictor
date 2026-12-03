@@ -1,0 +1,76 @@
+{
+  "model": "AdaBoost",
+  "slug": "adaboost",
+  "notes": "Base learners are decision stumps (depth 1) or depth-2 trees.",
+  "search": "grid",
+  "n_candidates": 60,
+  "param_grid": {
+    "model__estimator": [
+      "DecisionTreeClassifier(max_depth=1)",
+      "DecisionTreeClassifier(max_depth=2)"
+    ],
+    "model__n_estimators": [
+      "100",
+      "300",
+      "600"
+    ],
+    "model__learning_rate": [
+      "0.01",
+      "0.05",
+      "0.1",
+      "0.5",
+      "1.0"
+    ],
+    "prep__teams": [
+      "passthrough",
+      "drop"
+    ]
+  },
+  "best_params": {
+    "model__estimator": "DecisionTreeClassifier(max_depth=1)",
+    "model__learning_rate": "0.05",
+    "model__n_estimators": "300",
+    "prep__teams": "passthrough"
+  },
+  "uses_team_onehot": true,
+  "cv_roc_auc_mean": 0.7093830092522682,
+  "cv_roc_auc_std": 0.018315581925602797,
+  "cv_roc_auc_folds": [
+    0.7012293073309981,
+    0.7307661034701358,
+    0.725187396905602,
+    0.6793367233645691,
+    0.7103955151900359
+  ],
+  "cv_train_roc_auc_mean": 0.7312931533384367,
+  "train": {
+    "accuracy": 0.670982703642864,
+    "precision": 0.6750780437044746,
+    "recall": 0.8512383139248811,
+    "f1": 0.7529923830250272,
+    "roc_auc": 0.720312073038095,
+    "log_loss": 0.6011156239462663,
+    "brier": 0.20727542788220457
+  },
+  "val": {
+    "accuracy": 0.6220199393151279,
+    "precision": 0.6116560877091748,
+    "recall": 0.8419380460683081,
+    "f1": 0.7085561497326203,
+    "roc_auc": 0.6873487985739318,
+    "log_loss": 0.642128599868925,
+    "brier": 0.22546774527831348
+  },
+  "test": {
+    "accuracy": 0.6393006461421513,
+    "precision": 0.6359026369168357,
+    "recall": 0.8444444444444444,
+    "f1": 0.7254845241538906,
+    "roc_auc": 0.6705369577097327,
+    "log_loss": 0.6438085308853697,
+    "brier": 0.22553572325312196
+  },
+  "tune_seconds": 964.1969170570374,
+  "fit_seconds": 17.751094102859497,
+  "predict_seconds": 0.06669998168945312
+}

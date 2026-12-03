@@ -1,0 +1,684 @@
+\documentclass[sigconf,nonacm]{acmart}
+
+\usepackage{booktabs}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc,shapes.geometric}
+
+\setlength{\emergencystretch}{1.5em}
+
+\tikzset{
+  box/.style={draw, rounded corners=2pt, align=center, font=\footnotesize, minimum height=7mm, inner sep=3pt},
+  store/.style={draw, cylinder, shape border rotate=90, aspect=0.25, align=center, font=\footnotesize, minimum height=10mm, inner sep=2pt},
+  ext/.style={draw, dashed, rounded corners=2pt, align=center, font=\footnotesize, minimum height=7mm, inner sep=3pt},
+  arr/.style={-{Stealth[length=2mm]}, semithick},
+  lbl/.style={font=\scriptsize, align=center},
+  group/.style={draw, gray, rounded corners=4pt, inner sep=5pt},
+}
+
+\begin{document}
+
+\title{NBA Game Outcome Prediction: Implementation of the Model Service, Web Client and Online Learning}
+\subtitle{ML Phase V --- Implementation Report}
+
+\author{Abdelrahman Eid}
+\affiliation{%
+  \institution{NBA Game Outcome Prediction}
+  \country{}}
+
+\begin{abstract}
+This report describes the implementation of the final model and the utility
+application designed in Phase~IV. The model, an L1-regularised logistic
+regression on 14 pre-game features computed from schedules and final scores,
+with training games weighted by recency, is trained on 19,466 games from
+2010--11 to 21 November 2026 and deployed behind a FastAPI REST service. The
+service keeps its own game database up to date from NBA.com with a
+balldontlie fallback, recomputes the features after every game with a single
+feature engine shared by training and serving, and returns for each game a
+calibrated home-win probability, a confidence label and the reasons behind
+the prediction. A browser client lets a user pick a game by date, read the
+prediction and, after tip-off, report who won. Those reports become training
+labels, and a scheduler retrains the model on a fixed interval; a new model
+replaces the active one only if its log loss on the newest games is no worse.
+Trained on seasons before 2025--26, the model reaches 69.1\% accuracy and
+ROC-AUC 0.734 on the 1,315 games of 2025--26, against 67.3\% for the Elo
+baseline. The whole system runs locally or in Docker, and 24 automated tests
+check feature parity with Phase~III, leakage and the API contract.
+\end{abstract}
+
+\keywords{NBA, logistic regression, model deployment, REST API, online learning, retraining, explainability}
+
+\maketitle
+
+%% ===========================================================================
+\section{Introduction}
+
+The project predicts whether the home team wins an NBA game, using only
+information available before tip-off. Phase~III rebuilt the features without
+leakage and compared ten classifiers; Phase~IV designed the final model and
+an application around it. This phase implements that design. The assignment
+asks for four things, and Table~\ref{tab:req} shows where each is covered.
+
+\begin{table}[t]
+  \caption{Phase~V requirements and where they are implemented.}
+  \label{tab:req}
+  \small
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{@{}p{0.44\columnwidth}p{0.52\columnwidth}@{}}
+    \toprule
+    Requirement & Implementation \\
+    \midrule
+    Final model trained and served behind an API & L1 logistic regression in a FastAPI service (Sections~\ref{sec:model},~\ref{sec:api}) \\
+    Client that takes human input and shows the prediction & Web client: the user picks a game by date (Section~\ref{sec:client}) \\
+    GUI (bonus) & Browser application with four pages \\
+    Online learning with periodic retraining (bonus) & ``Who actually won?'' reports become labels; scheduled retraining with a promotion check (Section~\ref{sec:online}) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The ``normal input'' for this problem is a game: a fan wants to know who will
+win tonight's Lakers game, not to type in Elo ratings. The client therefore
+shows the schedule and the user selects a game; the server builds the
+feature vector from its own data. This follows the Phase~IV design, which
+rejected a free-form matchup form because a model of past form cannot
+predict an invented game.
+
+%% ===========================================================================
+\section{System Overview}
+\label{sec:overview}
+
+Figure~\ref{fig:arch} shows the system. It is a client/server application in
+three tiers.
+
+\begin{figure*}[t]
+  \centering
+  \begin{tikzpicture}[node distance=5mm and 8mm]
+    \node[box, minimum width=30mm] (ui) {Web client\\{\scriptsize HTML/CSS/JS, hash routes}};
+    \node[box, below=4mm of ui, minimum width=30mm, font=\scriptsize] (pages) {Games by date\\Game detail + ``Who won?''\\How it works\\Admin (retrain now)};
+    \node[group, fit=(ui)(pages), label={[font=\footnotesize\bfseries]above:Client}] (clientg) {};
+
+    \node[box, right=16mm of ui, minimum width=34mm] (api) {REST API \texttt{/api/v1}\\{\scriptsize FastAPI: validation, errors}};
+    \node[box, below=5mm of api, minimum width=34mm] (svc) {Service logic\\{\scriptsize predictions, reasons, feedback}};
+    \node[box, below=5mm of svc, minimum width=34mm] (reg) {Model registry\\{\scriptsize versioned \texttt{.joblib} files}};
+    \node[box, right=12mm of api, minimum width=30mm] (ref) {Refresh / back-fill\\{\scriptsize 15-min window, fallback}};
+    \node[box, right=12mm of svc, minimum width=30mm] (feat) {Feature engine\\{\scriptsize Elo, form, rest, venue}};
+    \node[box, right=12mm of reg, minimum width=30mm] (train) {Retraining job\\{\scriptsize scheduler + promotion}};
+    \node[group, fit=(api)(svc)(reg)(ref)(feat)(train), label={[font=\footnotesize\bfseries]above:Server (one Python process, Docker container)}] (serverg) {};
+
+    \node[store, right=10mm of feat, minimum width=22mm] (db) {SQLite\\{\scriptsize games, feedback,}\\{\scriptsize predictions, models}};
+    \node[ext, minimum width=26mm, anchor=south] (src) at ($(db.north)+(0,12mm)$) {NBA.com (\texttt{nba\_api})\\{\scriptsize backup: balldontlie}};
+
+    \draw[arr] ($(ui.east)+(0,1mm)$) -- node[lbl, above] {HTTP + JSON} ($(api.west)+(0,1mm)$);
+    \draw[arr] ($(api.west)-(0,1mm)$) -- ($(ui.east)-(0,1mm)$);
+    \draw[arr] (api) -- (svc);
+    \draw[arr] (svc) -- (reg);
+    \draw[arr] (svc) -- (feat);
+    \draw[arr] (api) -- node[lbl, above] {if stale} (ref);
+    \draw[arr] (src.west) -- node[lbl, above, sloped] {schedule, scores} (ref.north east);
+    \draw[arr] (ref.east) -- (db.north west);
+    \draw[arr] (feat.east) -- (db.west);
+    \draw[arr] (train.east) -- (db.south west);
+    \draw[arr] (train) -- node[lbl, below] {new version} (reg);
+  \end{tikzpicture}
+  \caption{Implemented architecture. The browser client only renders data and calls the REST API. The server keeps its own copy of the schedule and results, computes features with one engine for training and serving, and stores everything in a single SQLite file.}
+  \label{fig:arch}
+  \Description{Block diagram: a web client with four pages talks over HTTP and JSON to a server containing the REST API, service logic, model registry, refresh and back-fill, feature engine and retraining job. The server reads and writes a SQLite database and fetches schedules and scores from NBA.com with balldontlie as a backup.}
+\end{figure*}
+
+\paragraph{Client.} Plain HTML, CSS and JavaScript with no build step
+(Section~\ref{sec:client}). It holds no model and no data; every page is
+built from API responses. The server also hosts it at \texttt{/}, so one
+command starts both, but the client could be served from any web host.
+
+\paragraph{Server.} A Python~3.12 FastAPI \cite{fastapi} service. Python was
+kept because the feature code and the scikit-learn \cite{pedregosa2011sklearn}
+training recipe from Phases~III and~IV could be reused directly. The server
+code is split into modules with one responsibility each:
+\texttt{config} (settings from the environment and a local \texttt{.env}),
+\texttt{sources} (data-source adapters), \texttt{refresh} (back-fill and
+on-demand refresh), \texttt{features} (feature engine), \texttt{model}
+(training recipe, registry, predictions and explanations), \texttt{training}
+(training set, retraining job, scheduler), \texttt{db} (schema and queries),
+\texttt{store} (cached feature table), \texttt{service} (the logic behind
+each endpoint) and \texttt{main} (routes).
+
+\paragraph{Storage.} SQLite \cite{sqlite} in write-ahead-log mode, with one
+process-wide write lock so the request threads, the refresh and the
+retraining job never write at the same time. The workload is small (about
+70,000 games, 30 teams) and mostly reads, so a database server would add
+operations work without benefit. Trained models are stored next to the
+database as versioned \texttt{joblib} files.
+
+\paragraph{Deployment.} The server runs locally under the
+\texttt{uvicorn} web server, or as one Docker \cite{docker} container
+started with \texttt{docker compose up}. The database and models live in a Docker
+volume, so they survive restarts. Secrets (the balldontlie key and the admin
+token) are read from a local \texttt{.env} file that is never committed.
+
+%% ===========================================================================
+\section{Data and Preprocessing Components}
+\label{sec:data}
+
+The model needs, for every game, the full history of earlier games. The
+preprocessing chain turns three data sources into one games table, and that
+table into feature vectors.
+
+\subsection{Data sources and adapters}
+
+\begin{description}
+  \item[Historical seed.] The Kaggle NBA Database \cite{walsh2023basketball}
+        used in all earlier phases, reduced by
+        \texttt{scripts/make\_seed.py} to a CSV of 64,034 regular-season and
+        playoff games (1946 to June 2023) with dates, teams and final
+        scores. It is loaded on first start.
+  \item[NBA.com (primary).] The \texttt{nba\_api} package \cite{nbaapi}
+        returns a whole season's schedule with scores in one call. Only game
+        ids starting with \texttt{002} (regular season) and \texttt{004}
+        (playoffs) are kept, as in the training data; preseason, All-Star,
+        play-in and NBA Cup final games are dropped.
+  \item[balldontlie (backup).] A public API \cite{balldontlie} whose free
+        tier (5 requests per minute) includes games and scores. It uses its
+        own team and game ids. Teams are matched by abbreviation (restricted
+        to the 30 current franchises, since old teams reuse abbreviations),
+        and games are matched to stored NBA ids by (date, home, away). A game
+        with no NBA id yet is stored as \texttt{BDL<id>}; if NBA.com later
+        returns the same game, the BDL row is replaced and any user reports
+        move to the NBA id. Play-in games (fetched separately with
+        \texttt{season\_type=playin}), the NBA Cup championship
+        (\texttt{ist\_stage}) and postponed games are dropped.
+\end{description}
+
+Each adapter maps its source onto one internal format (game id, date,
+tip-off time, season, playoff flag, home and away team, scores, status
+\emph{scheduled}, \emph{live} or \emph{final}), so the rest of the system does
+not know which source a game came from. Writes never downgrade a final result
+to an unfinished one.
+
+\paragraph{What actually happened.} NBA.com answered the first few requests
+and then timed out on every endpoint, which looks like rate-limiting of the
+development machine. The fallback therefore did all of the back-fill: when
+\texttt{nba\_api} fails for a season, the remaining seasons are fetched from
+balldontlie with cursor paging, one request every 12.5~s and a one-minute
+wait on HTTP 429. The back-fill loaded 5,143 games (2023--24: 1,313;
+2024--25: 1,315; 2025--26: 1,315; 2026--27: 1,200 including 964 not yet
+played) in about 12 minutes, in a background thread so the app stayed usable.
+
+\subsection{Back-fill and on-demand refresh}
+\label{sec:refresh}
+
+On first start the server loads the seed and back-fills from 2023--24 to the
+current season. After that, data is refreshed \emph{on demand}: a request
+that finds the data older than 15 minutes starts a refresh in a background
+thread and waits for it at most 8~s, so a slow source never blocks a page for
+long. A non-blocking lock lets only one refresh run; concurrent requests are
+answered from the current data. After a failure, refreshes back off for
+2~minutes.
+
+A refresh downloads the current season from NBA.com; if that fails it
+fetches a date window from balldontlie. The window runs from 3 days ago (late
+results) or from the oldest past game that still has no result, whichever is
+earlier (at most 30 days back), to 7 days ahead. The second rule fixes a bug
+found while preparing this report: when nobody opened the app for a few
+days, results older than 3 days were never fetched and those games stayed
+``scheduled''. If both sources fail, the last good data is served and every
+response marks it \texttt{stale}, with the error.
+
+Each change to the games increments a \emph{data version}. The feature table
+is cached in memory per data version, and stored predictions are keyed by
+(game, model version, data version), so a cached answer is reused only while
+both the data and the model are unchanged.
+
+\subsection{Feature engine}
+
+\texttt{features.py} computes the 14 Phase~IV features
+(Table~\ref{tab:features}) in a single pass over all games in date order,
+keeping a running state per team: Elo rating, exponentially weighted win
+rate and margin (span 5), last ten results, streak, game dates, and season
+and venue records. Each game's features are read from the states
+\emph{before} the game, and only then is the state updated with its result.
+Games that have not been played update only the schedule features (rest,
+back-to-backs, games in the last seven days) of later games, since their
+result is unknown. This is what lets the same code build the training set and
+the features of tonight's games.
+
+The Elo rating is the FiveThirtyEight-style rating of Phase~III
+\cite{silver2015elo}: $K=20$, a home advantage of 100 points, a
+margin-of-victory multiplier
+$\frac{(|m|+3)^{0.8}}{7.5 + 0.006\,\Delta}$, and 25\% regression toward 1505
+between seasons. Venue win rates are shrunk toward 0.500 by five pseudo-games
+and rest days are capped at 7. Missing values, which occur only where a team has no earlier game to compute
+from, are set to 0, which means ``no difference'' for the difference
+features.
+
+Using one module for training and serving rules out training/serving skew, a
+common silent failure in deployed systems \cite{sculley2015hidden}. Two tests
+protect it: a \emph{parity test} checks that the engine reproduces the
+Phase~III feature values exactly for every game from 2010, and a
+\emph{leakage test} changes the results of chosen games and checks that their
+own features do not move.
+
+\begin{table}[t]
+  \caption{The 14 pre-game features (``diff'' = home minus away).}
+  \label{tab:features}
+  \small
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{@{}lp{0.50\columnwidth}@{}}
+    \toprule
+    Feature & Meaning \\
+    \midrule
+    \texttt{elo\_diff}, \texttt{elo\_home}, \texttt{elo\_away} & Elo ratings before the game \\
+    \texttt{diff\_ewm5\_win} & 5-game weighted win rate \\
+    \texttt{diff\_last10\_wins} & Wins in the last 10 games \\
+    \texttt{diff\_streak} & Signed current streak \\
+    \texttt{diff\_ewm5\_margin} & 5-game weighted point margin \\
+    \texttt{diff\_season\_avg\_margin} & Season-to-date point margin \\
+    \texttt{diff\_venue\_win\_pct} & Home record of the home team vs road record of the away team \\
+    \texttt{diff\_rest\_days} & Days since the previous game (cap 7) \\
+    \texttt{home/away\_back\_to\_back} & Played the day before \\
+    \texttt{diff\_games\_last7} & Games in the last 7 days \\
+    \texttt{is\_playoffs} & Playoff game \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Model-side preprocessing}
+
+Inside the model pipeline every feature is standardised by a
+\texttt{StandardScaler}, fitted on the training data of each fit (including
+each cross-validation fold), so no statistic of the evaluation games reaches
+training. Training games are weighted by recency,
+$\omega_i = 0.8^{\,s_{\max} - s_i}$, where $s_i$ is the game's season and
+$s_{\max}$ the newest season in the training data, as designed in Phase~IV:
+the newest season counts fully, the one before 0.8, a season ten years back
+0.11.
+
+%% ===========================================================================
+\section{Model Implementation}
+\label{sec:model}
+
+\subsection{Training}
+
+The model is a scikit-learn pipeline of \texttt{StandardScaler} and
+\texttt{LogisticRegression} with an L1 penalty \cite{tibshirani1996lasso}
+(\texttt{liblinear} solver), trained with the log loss on all games from
+2010--11 with a known result. The inverse penalty strength $C$ is chosen from
+$\{0.003, 0.01, 0.03, 0.1, 0.3, 1\}$ by 5-fold expanding-window
+cross-validation (\texttt{TimeSeriesSplit}) scored by ROC-AUC, the protocol
+of Phases~III and~IV. The final model is then refitted on all training games.
+A full training run, including the search, takes about 4~seconds.
+
+The active model, version~2, was trained on 21 November 2026 on 19,466 games
+(2010--11 to 21 November 2026). Cross-validation chose $C=0.3$, with a CV
+AUC of $0.709 \pm 0.021$. Its weights (Table~\ref{tab:coef}) are per standard
+deviation of each feature, so they can be compared directly. The Elo
+difference dominates; recent and season margins, the venue record and
+back-to-backs add smaller corrections; and the L1 penalty removed three
+features that are redundant given the others. The small negative weights on
+the 5-game win rate and the streak are effects \emph{given} Elo and margin:
+among teams of equal strength and margin, the one that has won more games has
+won more close games, which does not persist. The intercept, 0.278,
+corresponds to a 57\% home-win probability for two equal teams.
+
+\begin{table}[t]
+  \caption{Weights of the active model (v2), per standard deviation.}
+  \label{tab:coef}
+  \small
+  \begin{tabular}{@{}lr@{\hspace{10pt}}lr@{}}
+    \toprule
+    Feature & Weight & Feature & Weight \\
+    \midrule
+    \texttt{elo\_diff} & $+0.575$ & \texttt{diff\_streak} & $-0.057$ \\
+    \texttt{diff\_ewm5\_margin} & $+0.141$ & \texttt{diff\_ewm5\_win} & $-0.059$ \\
+    \texttt{diff\_season\_avg\_margin} & $+0.108$ & \texttt{diff\_games\_last7} & $-0.052$ \\
+    \texttt{away\_back\_to\_back} & $+0.105$ & \texttt{home\_back\_to\_back} & $-0.091$ \\
+    \texttt{diff\_venue\_win\_pct} & $+0.102$ & \texttt{diff\_rest\_days} & $-0.002$ \\
+    \texttt{elo\_home} & $+0.053$ & \texttt{elo\_away} & 0 \\
+    intercept & $+0.278$ & \texttt{diff\_last10\_wins} & 0 \\
+     & & \texttt{is\_playoffs} & 0 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Provisional model.} If the back-fill has not finished, the server
+cannot train on recent seasons. It then trains a provisional model on the
+seed history alone (version~1: 15,287 games, $C=0.1$) and flags it; as soon as
+a back-fill succeeds, the model is retrained automatically. This is what
+happened on the first start, while NBA.com was blocking the machine.
+
+\subsection{Evaluation}
+
+Table~\ref{tab:eval} reports two out-of-sample checks. Both use only games
+the model being evaluated has not seen.
+
+\begin{description}
+  \item[Last complete season.] The server refits the recipe on the seasons
+        before 2025--26 and tests it on the 1,315 games of 2025--26. The model
+        reaches 69.1\% accuracy and AUC 0.734, against 67.3\% for picking the
+        Elo favourite. This season was more predictable than the Phase~III
+        test seasons (64.2\%), as the Elo baseline shows, so the fair
+        comparison is the 1.8-point gain over Elo within the same season.
+  \item[Live games.] Model~v2 was trained through 21 November and has since
+        predicted every game played. On the 29 games finished between 22 and
+        25 November its accuracy is 55.2\%, equal to the Elo favourite, but
+        its probabilities are better: log loss 0.640 against 0.683 for Elo,
+        and AUC 0.659 against 0.639. With 29 games the 95\% bootstrap
+        interval for accuracy is 38\% to 72\%, so this sample is too small to
+        judge the model; it is reported because it is the only test on
+        games that had not happened at training time. The confidence labels
+        behave as intended: ``Strong favourite'' picks were right in 13 of
+        18 games (72\%), ``Lean'' and ``Toss-up'' picks in 3 of 11.
+\end{description}
+
+\begin{table}[t]
+  \caption{Out-of-sample results of the model and the Elo baseline.}
+  \label{tab:eval}
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}lrrrr@{}}
+    \toprule
+    Test set & Games & Accuracy & AUC & Log loss \\
+    \midrule
+    2025--26 season, model & 1,315 & .691 & .734 & .600 \\
+    2025--26 season, Elo & 1,315 & .673 & -- & -- \\
+    22--25 Nov 2026, model v2 & 29 & .552 & .659 & .640 \\
+    22--25 Nov 2026, Elo & 29 & .552 & .639 & .683 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Model registry}
+
+Every trained model is registered in the \texttt{models} table with its
+version, file, trigger (initial, scheduled or manual), status (active,
+retired or rejected), training cut-off date, number of games and of user
+labels, $C$, metrics and weights. Registering an active model retires the
+previous one. The service loads the active model once per version, so a
+promoted model is used on the next request without a restart, and every
+prediction records the model version that produced it, in the spirit of
+model cards \cite{mitchell2019model}.
+
+\subsection{Explanations and confidence labels}
+
+Because the model is linear, a prediction is exactly the sum of one
+contribution per feature: the logit is $b + \sum_j w_j z_j$, where $z_j$ is
+the standardised feature. The contribution $c_j = w_j z_j$ is measured
+against an average matchup ($z = 0$, a 57\% home win). For each feature the
+service also reports $c_j$ in probability points, as the change in
+probability if that contribution were removed, and a sentence built from the
+raw value (for example ``PHX rated 49 Elo points higher, +4.3~pts'').
+Reasons are sorted by absolute effect; features with weight zero are left
+out. The confidence label is based on the favourite's probability:
+\emph{Toss-up} below 55\%, \emph{Lean} from 55\% to 65\%, \emph{Strong
+favourite} from 65\%.
+
+%% ===========================================================================
+\section{REST API}
+\label{sec:api}
+
+The service exposes a JSON API under \texttt{/api/v1}
+(Table~\ref{tab:api}). FastAPI validates every parameter and body with
+pydantic and generates interactive OpenAPI documentation at \texttt{/docs}.
+Errors use HTTP status codes: 400 for a date more than 7 days ahead, 404 for
+an unknown game, 409 for a request that breaks a rule (reporting before
+tip-off, a past season, a retraining run already in progress), 422 for a
+malformed request and 401 for a missing or wrong admin token. A cached
+prediction is answered in about 10~ms on a laptop.
+
+\begin{table}[t]
+  \caption{API endpoints (prefix \texttt{/api/v1}).}
+  \label{tab:api}
+  \small
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{@{}lp{0.50\columnwidth}@{}}
+    \toprule
+    Endpoint & Purpose \\
+    \midrule
+    \texttt{GET /games?date=} & Games on a date (default today, US Eastern; up to 7 days ahead), each with probability, pick, confidence, score and right/wrong once final \\
+    \texttt{GET /games/\{id\}/prediction} & Full prediction: probability, label, all reasons, team states \\
+    \texttt{POST /games/\{id\}/result} & User feedback \texttt{\{"winner": "home"|"away"\}} \\
+    \texttt{GET /model} & Model card: weights, metrics, feedback counts, retraining schedule, model history \\
+    \texttt{GET /health} & Service status and data freshness \\
+    \texttt{POST /admin/retrain} & Run the retraining job now (header \texttt{X-Admin-Token}) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+A prediction request needs only the game id; the server builds the features.
+Figure~\ref{fig:json} shows an abridged response.
+
+\begin{figure}[t]
+{\scriptsize
+\begin{verbatim}
+GET /api/v1/games/BDL21718199/prediction
+{ "game_id": "BDL21718199", "status": "scheduled",
+  "home": {"abbr": "PHX", ...}, "away": {"abbr": "DAL", ...},
+  "prediction": {
+    "home_win_probability": 0.6057,
+    "predicted_winner": "PHX", "confidence": "Lean",
+    "model_version": 2,
+    "reasons": [{"feature": "elo_diff", "value": 48.66,
+      "effect": 0.179, "effect_pp": 4.3, "favours": "PHX",
+      "text": "PHX rated 49 Elo points higher"}, ...]},
+  "data": {"data_as_of": "...", "stale": false, ...} }
+\end{verbatim}
+}
+  \caption{Abridged response of the prediction endpoint.}
+  \label{fig:json}
+  \Description{A JSON object with the game id, status, home and away team, a prediction block with probability 0.6057, predicted winner PHX, confidence Lean, model version 2 and a list of reasons, and a data freshness block.}
+\end{figure}
+
+Every response carries a \texttt{data} block with the time of the last
+successful refresh, its source and whether the data is stale, so the client
+can always tell the user how fresh a prediction is.
+
+%% ===========================================================================
+\section{Client Application}
+\label{sec:client}
+
+The client is a single-page web application (Figures~\ref{fig:screens1}
+and~\ref{fig:screens2}) with hash routes, so every page has its own link.
+
+\begin{description}
+  \item[Games.] The games of a date (today by default) as cards: teams,
+        tip-off time or final score, a probability bar, the pick and the
+        confidence label. Finished games show whether the prediction was
+        right. Arrows and a date picker move between days.
+  \item[Game detail.] The matchup, the probability, the top three reasons
+        (the rest behind a toggle), each team's current state (record, Elo,
+        streak, margin, last game) and, once the game has tipped off, a
+        ``Who actually won?'' box with one button per team.
+  \item[How it works.] A plain-language description of the features and the
+        model, a chart of the learned weights, the evaluation of
+        Table~\ref{tab:eval}, the feedback counts and retraining schedule,
+        and the model history.
+  \item[Admin.] A token field and a ``Retrain now'' button that runs the
+        retraining job and shows the promotion check.
+\end{description}
+
+A pill in the top bar shows how old the data is and turns amber when it is
+stale. The server sends the client files with \texttt{Cache-Control:
+no-cache}, so a browser always checks for a newer version.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[height=0.32\textheight]{figures/games}\hfill
+  \includegraphics[height=0.32\textheight]{figures/detail}
+  \caption{Left: games of 25 November 2026 with final scores and whether each prediction was right. Right: detail of an upcoming game with the probability, the main reasons, both teams' current state and the feedback box.}
+  \label{fig:screens1}
+  \Description{Two screenshots of the web client. The left shows a grid of game cards with team names, scores, a blue and orange probability bar, the pick and green or red chips saying prediction right or wrong. The right shows Dallas at Phoenix with a 61 percent bar for Phoenix, a list of reasons and a team comparison table.}
+\end{figure*}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[height=0.62\textheight]{figures/how}\hfill
+  \includegraphics[height=0.42\textheight]{figures/admin}
+  \caption{Left: the ``How it works'' page with the model's weights, its evaluation, the feedback counts and the model history. Right: the Admin page after a manual retraining run on a copy of the database (the live service keeps model~v2).}
+  \label{fig:screens2}
+  \Description{Two screenshots. The left shows a bar chart of the 14 learned weights with Elo difference largest, tables of accuracy and of feedback counts, and a model history table. The right shows the admin page with a password field, a Retrain now button, a green banner saying model v3 was promoted, a table comparing the log loss of the new and current model, and a model history table.}
+\end{figure*}
+
+%% ===========================================================================
+\section{Online Learning and Retraining}
+\label{sec:online}
+
+The online-learning loop has three parts: collecting feedback, turning it
+into labels, and retraining safely.
+
+\subsection{Collecting feedback}
+
+After a game has tipped off, its detail page asks ``Who actually won?''. The
+client sends \texttt{POST /games/\{id\}/result} with the winner. The server
+accepts a report only for a current-season game whose tip-off time has
+passed (otherwise 409), stores every report with its time, and marks the
+\emph{first} report for a game as its training label; later reports are kept
+but not used. The response says whether the report became the label and, if
+the official score is already known, whether it agrees with it. The ``How it
+works'' page shows how many reports and labels have been collected and how
+many are new since the last training.
+
+\subsection{Labels}
+
+The training set is built from every game since 2010--11 with a label. A
+game's label is its user report if there is one, otherwise the official final
+score. A reported game therefore becomes a training sample even before the
+official result arrives. Its features are pre-game features, computed by the
+same engine as all other games, so a report changes only the label and never
+the inputs.
+
+\subsection{Scheduled and manual retraining}
+
+When the server starts, it launches a scheduler thread that wakes up every
+minute and checks whether \texttt{RETRAIN\_INTERVAL} (default 365 days,
+configurable in minutes, hours or days) has passed since the last run. The
+time of the last run is stored in the database, so restarts do not reset the
+schedule. The Admin page's ``Retrain now'' calls the same job through the
+token-protected endpoint. A non-blocking lock prevents two runs at once.
+
+The yearly default follows the Phase~IV analysis: the features change after
+every game, so predictions always use the latest ratings and form, while the
+weights, which describe how much each factor matters, change slowly. For the
+demonstration the interval can be set to a few minutes.
+
+\subsection{The retraining job and promotion check}
+
+Each run performs these steps:
+\begin{enumerate}
+  \item Refresh the data, then build the training set with user labels.
+  \item \emph{Holdout}: the labelled games newer than the active model's
+        training cut-off. If there are fewer than 30, the latest 200 games
+        are used instead; the active model has seen those, which makes the
+        test harder for the new model, and the run is flagged.
+  \item Tune $C$ by time-series cross-validation and fit a
+        \emph{challenger} on the games before the holdout.
+  \item Score the challenger and the active model (the \emph{champion}) on
+        the holdout.
+  \item \emph{Promote} if the challenger's log loss is at most the
+        champion's plus 0.002. The promoted model is refitted on all labelled
+        games, registered as active, and the champion is retired.
+        Otherwise the challenger is registered as \emph{rejected} and the
+        champion stays.
+\end{enumerate}
+
+Log loss is the criterion because the app shows probabilities; a model that
+picks the same winners with worse probabilities should not replace a better
+calibrated one. The tolerance of 0.002 stops random noise on a small holdout
+from blocking every update. Keeping rejected models in the history makes
+every attempt auditable. A promotion check of this kind is the standard
+safeguard when a model adapts to drifting data \cite{gama2014survey}.
+
+\paragraph{Example run.} Figure~\ref{fig:screens2} (right) shows a manual run
+on a copy of the database. Only 29 games had finished after model~v2's
+cut-off, so the latest 200 games (29 October to 25 November) were used. The
+challenger reached log loss 0.6020 and the champion 0.6003; both picked 67\%
+of the games correctly. The challenger is 0.0017 worse, within the
+tolerance, so it was promoted as version~3, trained on 19,500 games. The run
+took 4.3~seconds.
+
+\subsection{Risks of user labels}
+
+Trusting the first report makes the feedback immediately useful, but a wrong
+or malicious report becomes a wrong label. The effect is limited: one label
+among about 19,500 weighted games barely moves the weights, games from the
+newest season dominate through the recency weights, and the response flags a
+report that disagrees with the official score. The promotion check guards
+against a retrained model that predicts worse, but because the holdout uses
+the same labels, it cannot detect a coordinated set of false reports. A
+production version would need user accounts, rate limits and a rule to
+prefer the official score once it is known.
+
+%% ===========================================================================
+\section{Testing}
+
+A pytest suite of 24 tests runs against a temporary database and a fake data
+source that generates synthetic seasons, so no test touches the network:
+\begin{itemize}
+  \item \emph{Feature parity}: the serving engine reproduces the Phase~III
+        features exactly.
+  \item \emph{Leakage and features}: a game's own result never changes its
+        features, and unplayed games do not update form; toy cases for Elo,
+        streaks, venue records and schedule features.
+  \item \emph{API contract}: predictions for today's games; the reasons sum
+        to the predicted logit; date limits; unknown games; the feedback
+        rules (before tip-off, invalid winner, first report wins,
+        current season only); the admin token; a full retraining run with
+        its promotion decision; stale data served when every source fails;
+        the client is served.
+  \item \emph{Sources}: parsing of both sources, balldontlie paging with a
+        rate-limit retry, dropping of play-in and Cup-final games, the
+        fallback back-fill and the replacement of BDL ids by NBA ids, and
+        the refresh window.
+\end{itemize}
+The Docker image was built and started from an empty volume, where it loaded
+the seed, trained an initial model and served the client.
+
+%% ===========================================================================
+\section{Limitations and Future Work}
+
+\begin{itemize}
+  \item \emph{Data access.} NBA.com rate-limited the development machine, so
+        the app depends on the balldontlie backup and its free tier. The
+        adapters make adding another source a local change.
+  \item \emph{Features.} As in Phase~III, the model sees only results and
+        schedules, not injuries, rest decisions or trades, which explains
+        most upsets. Player-availability data is the most promising
+        addition.
+  \item \emph{Small live sample.} Only 29 games had finished after the
+        model's cut-off when this report was written; a fair live
+        estimate needs a few hundred.
+  \item \emph{Game types.} balldontlie flags the NBA Cup championship only
+        from 2025--26, so the 2023--24 and 2024--25 Cup finals (one game
+        each) are in the training data.
+  \item \emph{Feedback trust.} Reports are anonymous and the first one is
+        trusted (previous section).
+\end{itemize}
+
+%% ===========================================================================
+\section{Conclusion}
+
+The Phase~IV design is now a working system. A FastAPI service keeps its own
+up-to-date game database, computes leakage-free features with the same code
+used for training, and serves calibrated home-win probabilities with exact,
+readable reasons. A browser client lets a fan pick a game, see why the model
+favours one team and report the result. Those reports feed a retraining job
+that runs on a schedule or on demand and only replaces the model when the new
+one is at least as good on the newest games. On the last full season the
+model beats the Elo baseline by 1.8 accuracy points, and the system kept
+working when its primary data source was blocked.
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{references}
+
+\appendix
+\section{Source Code}
+\begin{description}
+  \item[\texttt{Phase V/server/app/}] the model service (modules listed in
+        Section~\ref{sec:overview}).
+  \item[\texttt{Phase V/server/scripts/}] \texttt{make\_seed.py} (historical
+        seed from the Kaggle data) and \texttt{bootstrap.py} (database and
+        initial model without starting the server).
+  \item[\texttt{Phase V/client/}] the web client.
+  \item[\texttt{Phase V/tests/}] the test suite.
+  \item[\texttt{Phase V/Dockerfile}, \texttt{docker-compose.yml}] container
+        set-up; \texttt{README.md} has the run instructions.
+\end{description}
+
+\end{document}

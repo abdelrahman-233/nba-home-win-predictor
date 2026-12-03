@@ -1,0 +1,81 @@
+{
+  "model": "Decision Tree",
+  "slug": "decision_tree",
+  "notes": "Trees are scale-invariant, so features are not standardized.",
+  "search": "grid",
+  "n_candidates": 160,
+  "param_grid": {
+    "model__max_depth": [
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "8",
+      "12",
+      "None"
+    ],
+    "model__min_samples_leaf": [
+      "1",
+      "20",
+      "50",
+      "100",
+      "200"
+    ],
+    "model__criterion": [
+      "gini",
+      "entropy"
+    ],
+    "prep__teams": [
+      "passthrough",
+      "drop"
+    ]
+  },
+  "best_params": {
+    "model__criterion": "entropy",
+    "model__max_depth": "3",
+    "model__min_samples_leaf": "100",
+    "prep__teams": "passthrough"
+  },
+  "uses_team_onehot": true,
+  "cv_roc_auc_mean": 0.7011978140596605,
+  "cv_roc_auc_std": 0.0164414408010942,
+  "cv_roc_auc_folds": [
+    0.6986884981874173,
+    0.7160869325542294,
+    0.717516825701738,
+    0.6719235744104455,
+    0.7017732394444722
+  ],
+  "cv_train_roc_auc_mean": 0.7232991475577932,
+  "train": {
+    "accuracy": 0.6672142235964827,
+    "precision": 0.6619065055535213,
+    "recall": 0.8894538297523372,
+    "f1": 0.7589923023093073,
+    "roc_auc": 0.7138258008542054,
+    "log_loss": 0.6034004925274414,
+    "brier": 0.20827916705401292
+  },
+  "val": {
+    "accuracy": 0.6103164282618119,
+    "precision": 0.5965665236051502,
+    "recall": 0.8832406671961874,
+    "f1": 0.7121357668908102,
+    "roc_auc": 0.6808327371171837,
+    "log_loss": 0.6467696513158673,
+    "brier": 0.22730447063344741
+  },
+  "test": {
+    "accuracy": 0.6358798935765868,
+    "precision": 0.6576900059844405,
+    "recall": 0.7400673400673401,
+    "f1": 0.6964512040557668,
+    "roc_auc": 0.6622716401948514,
+    "log_loss": 0.6477163195932293,
+    "brier": 0.22719637607419485
+  },
+  "tune_seconds": 49.52484107017517,
+  "fit_seconds": 0.20131611824035645,
+  "predict_seconds": 0.004005908966064453
+}

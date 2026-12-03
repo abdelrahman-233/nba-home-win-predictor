@@ -1,0 +1,77 @@
+{
+  "model": "k-Nearest Neighbors",
+  "slug": "knn",
+  "notes": "p=1 is Manhattan distance, p=2 Euclidean; large k smooths the decision boundary, which suits a noisy outcome.",
+  "search": "grid",
+  "n_candidates": 56,
+  "param_grid": {
+    "model__n_neighbors": [
+      "15",
+      "50",
+      "100",
+      "200",
+      "400",
+      "800",
+      "1600"
+    ],
+    "model__weights": [
+      "uniform",
+      "distance"
+    ],
+    "model__p": [
+      "1",
+      "2"
+    ],
+    "prep__teams": [
+      "passthrough",
+      "drop"
+    ]
+  },
+  "best_params": {
+    "model__n_neighbors": "400",
+    "model__p": "1",
+    "model__weights": "distance",
+    "prep__teams": "passthrough"
+  },
+  "uses_team_onehot": true,
+  "cv_roc_auc_mean": 0.6992982327822752,
+  "cv_roc_auc_std": 0.016292389146040323,
+  "cv_roc_auc_folds": [
+    0.6895714363069132,
+    0.7189520685758386,
+    0.7061783559184015,
+    0.6727597481902563,
+    0.7090295549199659
+  ],
+  "cv_train_roc_auc_mean": 1.0,
+  "train": {
+    "accuracy": 1.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "roc_auc": 1.0,
+    "log_loss": 9.992007221626413e-16,
+    "brier": 0.0
+  },
+  "val": {
+    "accuracy": 0.6246207195491981,
+    "precision": 0.6153846153846154,
+    "recall": 0.8324066719618745,
+    "f1": 0.7076299797434166,
+    "roc_auc": 0.6809604435848153,
+    "log_loss": 0.6416381676240006,
+    "brier": 0.22551916406655712
+  },
+  "test": {
+    "accuracy": 0.6297985556822501,
+    "precision": 0.6356877323420075,
+    "recall": 0.806060606060606,
+    "f1": 0.7108076009501187,
+    "roc_auc": 0.6612812241084493,
+    "log_loss": 0.6455053055579908,
+    "brier": 0.22693726399851377
+  },
+  "tune_seconds": 192.90312886238098,
+  "fit_seconds": 0.018447160720825195,
+  "predict_seconds": 1.4344801902770996
+}

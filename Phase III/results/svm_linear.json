@@ -1,0 +1,67 @@
+{
+  "model": "Linear SVM",
+  "slug": "svm_linear",
+  "notes": "Hinge loss with L2 penalty. SVMs output margins, so final fits are wrapped in sigmoid calibration (fit on time-ordered folds of the training data).",
+  "search": "grid",
+  "n_candidates": 14,
+  "param_grid": {
+    "model__C": [
+      "0.0003",
+      "0.001",
+      "0.003",
+      "0.01",
+      "0.03",
+      "0.1",
+      "1.0"
+    ],
+    "prep__teams": [
+      "passthrough",
+      "drop"
+    ]
+  },
+  "best_params": {
+    "model__C": "0.001",
+    "prep__teams": "drop"
+  },
+  "uses_team_onehot": false,
+  "cv_roc_auc_mean": 0.7110542081088086,
+  "cv_roc_auc_std": 0.01643066469528728,
+  "cv_roc_auc_folds": [
+    0.7101158914421939,
+    0.7206223643229238,
+    0.7306899407707459,
+    0.6815531043211795,
+    0.712289739687
+  ],
+  "cv_train_roc_auc_mean": 0.7307849043967428,
+  "train": {
+    "accuracy": 0.6698231713209005,
+    "precision": 0.6883609783525443,
+    "recall": 0.8031818927341315,
+    "f1": 0.7413519037165998,
+    "roc_auc": 0.7187320970123795,
+    "log_loss": 0.6018561742512823,
+    "brier": 0.20766949351546446
+  },
+  "val": {
+    "accuracy": 0.635023840485479,
+    "precision": 0.6520787746170679,
+    "recall": 0.710087370929309,
+    "f1": 0.6798479087452471,
+    "roc_auc": 0.6842224532980858,
+    "log_loss": 0.636573283538015,
+    "brier": 0.22307244378901428
+  },
+  "test": {
+    "accuracy": 0.6396807297605474,
+    "precision": 0.6591582691167753,
+    "recall": 0.7488215488215488,
+    "f1": 0.7011349306431274,
+    "roc_auc": 0.6714950552646887,
+    "log_loss": 0.6408752669085126,
+    "brier": 0.22457740065939827
+  },
+  "tune_seconds": 14.247190952301025,
+  "fit_seconds": 0.21092510223388672,
+  "predict_seconds": 0.013801097869873047
+}
